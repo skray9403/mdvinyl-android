@@ -269,7 +269,8 @@ fun CrateScreen(
                     .fillMaxWidth()
                     .weight(1f)
             ) {
-                val isLandscape = maxWidth > maxHeight
+                val availHeight = maxHeight
+                val isLandscape = maxWidth > availHeight
                 if (!is3DShelf) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(if (isLandscape) 5 else 3),
@@ -357,7 +358,7 @@ fun CrateScreen(
                                 targetValue = if (rel == 0) 1.0f else (0.86f - abs(rel) * 0.05f).coerceAtLeast(0.65f),
                                 label = "cfScale$pos"
                             )
-                            val cardSide = (maxHeight * 0.82f).coerceAtMost(240.dp)
+                            val cardSide = (availHeight * 0.82f).coerceAtMost(240.dp)
                             Box(
                                 modifier = Modifier
                                     .zIndex(20f - abs(rel).toFloat())
