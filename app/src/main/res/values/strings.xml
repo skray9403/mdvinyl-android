@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">MD Vinyl</string>
+    <string name="media_sync_label">MD Vinyl Media Sync</string>
+    <string name="widget_description">Spinning MD Vinyl frosted turntable widget</string>
+</resources>
