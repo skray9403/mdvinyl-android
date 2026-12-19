@@ -353,7 +353,7 @@ fun TurntableScreen(
                             .graphicsLayer { rotationZ = rotationDeg }
                     )
                 }
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = showGestureCoach && !isIdleMode,
                     enter = fadeIn(),
                     exit = fadeOut(),
@@ -481,7 +481,7 @@ fun TurntableScreen(
                     }
                 }
                 }
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = showGestureCoach && !isIdleMode,
                     enter = fadeIn(),
                     exit = fadeOut(),
