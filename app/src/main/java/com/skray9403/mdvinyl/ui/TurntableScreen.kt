@@ -1,13 +1,18 @@
 package com.skray9403.mdvinyl.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,20 +30,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Brightness4
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,7 +62,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,8 +73,8 @@ import androidx.compose.ui.unit.sp
 import com.skray9403.mdvinyl.data.VinylPreset
 import com.skray9403.mdvinyl.shader.DeviceMotion
 import com.skray9403.mdvinyl.shader.VinylDiscCanvas
-import kotlin.math.PI
-import kotlin.math.atan2
+import com.skray9403.mdvinyl.theme.DeckTheme
+import com.skray9403.mdvinyl.theme.MdVinylTokens
 
 @Composable
 fun TurntableScreen(
@@ -77,8 +86,9 @@ fun TurntableScreen(
     isPlaying: Boolean,
     progressFraction: Float,
     is45Rpm: Boolean,
-    isLiked: Boolean,
+    isIdleMode: Boolean,
     isLiveSynced: Boolean,
+    deckTheme: DeckTheme,
     fontFamily: FontFamily,
     motion: DeviceMotion,
     onTogglePlay: () -> Unit,
@@ -86,20 +96,28 @@ fun TurntableScreen(
     onNext: () -> Unit,
     onSeekFraction: (Float) -> Unit,
     onGrooveTick: () -> Unit,
-    onToggleLike: () -> Unit,
+    onToggleIdleMode: () -> Unit,
     onOpenSyncSettings: () -> Unit,
-    onOpenStudio: () -> Unit
+    onOpenAlbumSleeve: () -> Unit,
+    onOpenArtistPage: () -> Unit,
+    onOpenShareStudio: () -> Unit,
+    onOpenFlipCounter: () -> Unit
 ) {
     var rotationDeg by remember { mutableFloatStateOf(0f) }
     var angularVelocity by remember { mutableFloatStateOf(0f) }
-    var isScratching by remember { mutableStateOf(false) }
+    var discSwipeOffset by remember { mutableFloatStateOf(0f) }
+    val animatedSwipeX by animateFloatAsState(
+        targetValue = discSwipeOffset,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        label = "discSwipe"
+    )
 
-    // Tonearm drag-to-seek state
+    // Tonearm drag-to-seek + pull-past-center-to-skip state
     var isDraggingArm by remember { mutableStateOf(false) }
     var draggedFraction by remember { mutableFloatStateOf(progressFraction) }
-    var lastTickStep by remember { mutableStateOf(-1) }
+    var lastTickStep by remember { mutableIntStateOf(-1) }
 
-    // Frame-locked inertial platter spin (Draw-phase read via lambda -> zero recomposition!)
+    // Frame-locked inertial platter spin
     LaunchedEffect(isPlaying, is45Rpm) {
         var lastNs = withFrameNanos { it }
         while (true) {
@@ -110,17 +128,14 @@ fun TurntableScreen(
                     if (is45Rpm) 115f else 84f
                 } else 0f
                 angularVelocity += (targetVel - angularVelocity) * (dt * 4.2f).coerceAtMost(1f)
-                if (!isScratching) {
-                    rotationDeg = (rotationDeg + angularVelocity * dt) % 360f
-                }
+                rotationDeg = (rotationDeg + angularVelocity * dt) % 360f
             }
         }
     }
 
-    // Tonearm angle: -24° parked, +8° outer lead-in groove -> +30° inner run-out groove
     val activeFrac = if (isDraggingArm) draggedFraction else progressFraction.coerceIn(0f, 1f)
     val targetArmDeg = when {
-        isDraggingArm -> 8f + activeFrac * 22f
+        isDraggingArm -> 8f + activeFrac * 24f
         isPlaying -> 8f + activeFrac * 22f
         else -> -24f
     }
@@ -136,347 +151,376 @@ fun TurntableScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = 12.dp, bottom = 104.dp),
+            .padding(top = 10.dp, bottom = 94.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Minimal top row (real MD Vinyl sparse top chrome)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        // Top App Bar (fades away in Idle Minimal Mode)
+        AnimatedVisibility(
+            visible = !isIdleMode,
+            enter = fadeIn(),
+            exit = fadeOut()
         ) {
             Row(
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.09f))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-                    .clickable(onClick = onOpenSyncSettings)
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.GraphicEq,
-                    contentDescription = "Media Sync",
-                    tint = if (isLiveSynced) Color(0xFF7CFFB2) else Color.White.copy(alpha = 0.72f),
-                    modifier = Modifier.size(15.dp)
-                )
-                Text(
-                    text = if (isLiveSynced) "Live Sync" else "Connect Music",
-                    color = Color.White.copy(alpha = 0.88f),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .size(38.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.09f))
-                        .clickable(onClick = onOpenStudio),
-                    contentAlignment = Alignment.Center
+                        .background(deckTheme.glassBg)
+                        .border(1.dp, deckTheme.glassBorder, CircleShape)
+                        .clickable { onOpenSyncSettings() }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Album,
-                        contentDescription = "Vinyl Style",
-                        tint = Color.White.copy(alpha = 0.88f),
-                        modifier = Modifier.size(19.dp)
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = if (isLiveSynced) Color(0xFF4ADE80) else MdVinylTokens.AccentColor,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = if (isLiveSynced) "Live Media Sync" else "Tap to Sync Player",
+                        color = deckTheme.contentColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.09f))
-                        .clickable(onClick = onToggleLike),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = "Favorite",
-                        tint = if (isLiked) Color(0xFFFF4D6D) else Color.White.copy(alpha = 0.88f),
-                        modifier = Modifier.size(19.dp)
-                    )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(deckTheme.glassBg)
+                            .border(1.dp, deckTheme.glassBorder, CircleShape)
+                            .clickable { onToggleIdleMode() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Brightness4,
+                            contentDescription = "Minimal Idle Mode",
+                            tint = deckTheme.contentColor,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(deckTheme.glassBg)
+                            .border(1.dp, deckTheme.glassBorder, CircleShape)
+                            .clickable { onOpenShareStudio() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Share Studio",
+                            tint = deckTheme.contentColor,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
                 }
             }
         }
 
-        // Real MD Vinyl Hero Stage: Oversized Left-Bleeding Vinyl + Right-Mounted Draggable Tonearm
+        // Authentic Slightly Left-of-Center Turntable + Peeking Sleeve + Interactive Tonearm
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            contentAlignment = Alignment.CenterStart
+            contentAlignment = Alignment.Center
         ) {
-            val discSize = (maxWidth * 1.06f).coerceAtMost(maxHeight * 0.92f)
-            val leftBleed = -(discSize * 0.27f)
+            val discSize = (maxWidth * 0.78f).coerceAtMost(maxHeight * 0.86f).coerceAtMost(330.dp)
 
-            VinylDiscCanvas(
-                preset = preset,
-                overrideStyle = overrideStyle,
-                coverArt = coverArt,
-                rotationDegrees = { rotationDeg },
-                motion = motion,
+            // Left-edge peeking album sleeve (tap to open record sleeve tracklist!)
+            Box(
                 modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = (-14).dp)
+                    .width(74.dp)
+                    .height(discSize * 0.68f)
+                    .clip(RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp))
+                    .background(preset.bgColor)
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp))
+                    .clickable { onOpenAlbumSleeve() }
+            ) {
+                if (coverArt != null) {
+                    Image(
+                        bitmap = coverArt,
+                        contentDescription = "Open Album Sleeve",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            // Spinning Vinyl Disc (Swipe left/right directly on disc to switch tracks!)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .offset(x = (-22).dp)
+                    .graphicsLayer {
+                        translationX = animatedSwipeX
+                        rotationZ = animatedSwipeX * 0.04f
+                    }
                     .size(discSize)
-                    .offset(x = leftBleed)
                     .pointerInput(Unit) {
-                        var lastAngle = 0f
-                        detectDragGestures(
-                            onDragStart = { pos ->
-                                isScratching = true
-                                val cx = size.width / 2f
-                                val cy = size.height / 2f
-                                lastAngle = atan2(pos.y - cy, pos.x - cx)
+                        detectTapGestures(onTap = {
+                            if (isIdleMode) onToggleIdleMode() else onTogglePlay()
+                        })
+                    }
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onHorizontalDrag = { _, dragAmount ->
+                                discSwipeOffset = (discSwipeOffset + dragAmount).coerceIn(-160f, 160f)
                             },
-                            onDragEnd = { isScratching = false },
-                            onDragCancel = { isScratching = false },
-                            onDrag = { change, _ ->
-                                val cx = size.width / 2f
-                                val cy = size.height / 2f
-                                val a = atan2(change.position.y - cy, change.position.x - cx)
-                                var delta = a - lastAngle
-                                if (delta > PI) delta -= (2 * PI).toFloat()
-                                if (delta < -PI) delta += (2 * PI).toFloat()
-                                rotationDeg = (rotationDeg + delta * (180f / PI.toFloat())) % 360f
-                                lastAngle = a
-                            }
+                            onDragEnd = {
+                                if (discSwipeOffset < -75f) onNext()
+                                else if (discSwipeOffset > 75f) onPrevious()
+                                discSwipeOffset = 0f
+                            },
+                            onDragCancel = { discSwipeOffset = 0f }
                         )
                     }
-            )
+            ) {
+                VinylDiscCanvas(
+                    preset = preset,
+                    overrideStyle = overrideStyle,
+                    coverArt = coverArt,
+                    rotationDegrees = { rotationDeg },
+                    motion = motion,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
-            // Photorealistic Machined Tonearm (Tap to Drop/Lift, Drag to Seek!)
-            MachinedTonearm(
-                armAngleDeg = armDeg,
-                isDragging = isDraggingArm,
+            // Right-mounted interactive Tonearm (drop to seek, drag past center to skip!)
+            Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 6.dp)
-                    .width(126.dp)
-                    .height(discSize * 0.84f)
-                    .pointerInput(Unit) {
-                        detectTapGestures(onTap = { onTogglePlay() })
-                    }
-                    .pointerInput(progressFraction) {
+                    .width(76.dp)
+                    .height(discSize * 0.92f)
+                    .pointerInput(progressFraction, isPlaying) {
                         detectDragGestures(
                             onDragStart = {
                                 isDraggingArm = true
-                                draggedFraction = progressFraction
-                                lastTickStep = (draggedFraction * 16).toInt()
+                                draggedFraction = progressFraction.coerceIn(0f, 1f)
+                                lastTickStep = (draggedFraction * 16f).toInt()
                             },
-                            onDragEnd = {
-                                isDraggingArm = false
-                                onSeekFraction(draggedFraction)
-                            },
-                            onDragCancel = { isDraggingArm = false },
-                            onDrag = { _, dragAmount ->
-                                // Dragging left moves stylus inward toward center grooves (forward in track)
-                                val deltaFrac = (-dragAmount.x / (size.width * 1.25f))
-                                draggedFraction = (draggedFraction + deltaFrac).coerceIn(0f, 1f)
-                                val step = (draggedFraction * 16).toInt()
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                // Dragging left swings stylus inward across grooves
+                                draggedFraction = (draggedFraction - dragAmount.x / 220f).coerceIn(-0.15f, 1.08f)
+                                val step = (draggedFraction.coerceIn(0f, 1f) * 16f).toInt()
                                 if (step != lastTickStep) {
                                     lastTickStep = step
                                     onGrooveTick()
                                 }
-                            }
+                            },
+                            onDragEnd = {
+                                isDraggingArm = false
+                                when {
+                                    draggedFraction > 0.96f -> onNext()
+                                    draggedFraction < -0.05f -> if (isPlaying) onTogglePlay()
+                                    else -> {
+                                        onSeekFraction(draggedFraction.coerceIn(0f, 0.98f))
+                                        if (!isPlaying) onTogglePlay()
+                                    }
+                                }
+                            },
+                            onDragCancel = { isDraggingArm = false }
                         )
                     }
-            )
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val pivot = Offset(size.width * 0.54f, size.height * 0.14f)
+                    // Base plate
+                    drawRoundRect(
+                        color = Color(0xFF1F1F24),
+                        topLeft = Offset(pivot.x - 24f, pivot.y - 26f),
+                        size = Size(48f, 68f),
+                        cornerRadius = CornerRadius(24f, 24f)
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(listOf(Color(0xFFE4E4EA), Color(0xFF4B4B55)), center = pivot, radius = 20f),
+                        radius = 18f,
+                        center = pivot
+                    )
+                    rotate(degrees = armDeg, pivot = pivot) {
+                        val elbow = Offset(pivot.x - 2f, size.height * 0.68f)
+                        val tip = Offset(pivot.x - 20f, size.height * 0.84f)
+                        // Arm tube
+                        drawLine(
+                            brush = Brush.linearGradient(listOf(Color(0xFFE5E5EC), Color(0xFF8C8C98))),
+                            start = pivot,
+                            end = elbow,
+                            strokeWidth = 9f,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = Color(0xFFD4D4DC),
+                            start = elbow,
+                            end = tip,
+                            strokeWidth = 8f,
+                            cap = StrokeCap.Round
+                        )
+                        // Cartridge headshell
+                        drawRoundRect(
+                            color = Color(0xFF18181D),
+                            topLeft = Offset(tip.x - 10f, tip.y - 8f),
+                            size = Size(20f, 28f),
+                            cornerRadius = CornerRadius(6f, 6f)
+                        )
+                        drawCircle(
+                            color = if (isPlaying) MdVinylTokens.AccentColor else Color.White.copy(alpha = 0.5f),
+                            radius = 3.5f,
+                            center = Offset(tip.x, tip.y + 12f),
+                            style = Stroke(width = 2f)
+                        )
+                    }
+                }
+            }
         }
 
-        // Real MD Vinyl Minimalist Left-Aligned Metadata + Clean Transport Row
+        // Track Metadata + Progress + Skeuomorphic Hardware Pill Buttons + Flip-Counter Grabber
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
+                .padding(horizontal = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = fontFamily,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(3.dp))
             Row(
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
+                verticalAlignment = Alignment.Bottom
             ) {
-                Text(
-                    text = subtitle,
-                    color = Color.White.copy(alpha = 0.65f),
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (isDraggingArm) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Seek ${(draggedFraction * 100).toInt()}%",
-                        color = Color(0xFFD6C4FF),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = title,
+                        color = deckTheme.contentColor,
+                        fontFamily = fontFamily,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable { onOpenAlbumSleeve() }
+                    )
+                    Text(
+                        text = subtitle,
+                        color = deckTheme.mutedContentColor,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable { onOpenArtistPage() }
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(deckTheme.glassBg)
+                        .border(1.dp, deckTheme.glassBorder, CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = (overrideStyle ?: preset.style).uppercase(),
+                        color = deckTheme.contentColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Slider(
+                value = activeFrac,
+                onValueChange = { onSeekFraction(it) },
+                colors = SliderDefaults.colors(
+                    thumbColor = MdVinylTokens.AccentColor,
+                    activeTrackColor = MdVinylTokens.AccentColor,
+                    inactiveTrackColor = deckTheme.contentColor.copy(alpha = 0.16f)
+                ),
+                modifier = Modifier.height(22.dp)
+            )
 
-            // Frosted Minimal Transport Pill (real MD Vinyl style)
+            // Authentic Skeuomorphic Hardware Pill Buttons (PLAY / PREV / NEXT)
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(Color.White.copy(alpha = 0.10f))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
+                val pillBg = if (deckTheme.isLight) Color(0xFF1A1A1E) else Color(0xFF232329)
+                Row(
                     modifier = Modifier
-                        .size(44.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onPrevious),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = "Previous",
-                        tint = Color.White,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .background(Color.White)
-                        .clickable(onClick = onTogglePlay),
-                    contentAlignment = Alignment.Center
+                        .background(Brush.verticalGradient(listOf(pillBg.copy(alpha = 0.95f), Color(0xFF101014))))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .clickable { onTogglePlay() }
+                        .padding(horizontal = 22.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = Color(0xFF0D0D0F),
-                        modifier = Modifier.size(30.dp)
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (isPlaying) "PAUSE" else "PLAY",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.4.sp
                     )
                 }
 
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Brush.verticalGradient(listOf(pillBg, Color(0xFF101014))))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .clickable { onPrevious() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Brush.verticalGradient(listOf(pillBg, Color(0xFF101014))))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .clickable { onNext() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+
+            // Swipe-up Grabber for Mechanical Flip-Counter Stats Drawer
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenFlipCounter() }
+                    .padding(top = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .width(42.dp)
+                        .height(4.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onNext),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Next",
-                        tint = Color.White,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MachinedTonearm(
-    armAngleDeg: Float,
-    isDragging: Boolean,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val pivot = Offset(size.width * 0.72f, size.height * 0.14f)
-
-        // Machined square/rounded gimbal housing (like real MD Vinyl)
-        drawRoundRect(
-            brush = Brush.linearGradient(
-                colors = listOf(Color(0xFF31343D), Color(0xFF181A20)),
-                start = pivot - Offset(34f, 34f),
-                end = pivot + Offset(34f, 34f)
-            ),
-            topLeft = pivot - Offset(32f, 32f),
-            size = Size(64f, 64f),
-            cornerRadius = CornerRadius(18f, 18f)
-        )
-        drawRoundRect(
-            color = Color.White.copy(alpha = 0.22f),
-            topLeft = pivot - Offset(32f, 32f),
-            size = Size(64f, 64f),
-            cornerRadius = CornerRadius(18f, 18f),
-            style = Stroke(width = 1.8f)
-        )
-
-        rotate(degrees = armAngleDeg, pivot = pivot) {
-            // Counterweight behind gimbal
-            drawRoundRect(
-                color = Color(0xFF454A56),
-                topLeft = pivot + Offset(-11f, -54f),
-                size = Size(22f, 24f),
-                cornerRadius = CornerRadius(6f, 6f)
-            )
-
-            // Brushed aluminum tonearm tube
-            val elbow = pivot + Offset(-6f, size.height * 0.56f)
-            val headTip = pivot + Offset(-48f, size.height * 0.73f)
-
-            drawLine(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(Color(0xFF8C92A0), Color(0xFFF4F6FA), Color(0xFF6B7180))
-                ),
-                start = pivot,
-                end = elbow,
-                strokeWidth = 10.5f,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(Color(0xFF8C92A0), Color(0xFFF4F6FA), Color(0xFF6B7180))
-                ),
-                start = elbow,
-                end = headTip,
-                strokeWidth = 9.5f,
-                cap = StrokeCap.Round
-            )
-
-            // Headshell + stylus cartridge
-            rotate(degrees = 28f, pivot = headTip) {
-                drawRoundRect(
-                    color = if (isDragging) Color(0xFF282B36) else Color(0xFF171920),
-                    topLeft = headTip - Offset(14f, 12f),
-                    size = Size(28f, 48f),
-                    cornerRadius = CornerRadius(7f, 7f)
-                )
-                drawRoundRect(
-                    color = if (isDragging) Color(0xFF916AFF) else Color.White.copy(alpha = 0.30f),
-                    topLeft = headTip - Offset(14f, 12f),
-                    size = Size(28f, 48f),
-                    cornerRadius = CornerRadius(7f, 7f),
-                    style = Stroke(width = 2f)
-                )
-                // Stylus accent bar
-                drawRoundRect(
-                    color = Color(0xFF916AFF),
-                    topLeft = headTip + Offset(-7f, 22f),
-                    size = Size(14f, 7f),
-                    cornerRadius = CornerRadius(3f, 3f)
+                        .background(deckTheme.contentColor.copy(alpha = 0.3f))
                 )
             }
-
-            // Pivot center screw
-            drawCircle(color = Color(0xFF2A2E38), radius = 17f, center = pivot)
-            drawCircle(color = Color(0xFFE2E6F0), radius = 6.5f, center = pivot)
         }
     }
 }
