@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -124,6 +125,7 @@ private fun MDVinylApp() {
     var showSplash by remember { mutableStateOf(true) }
     var showGestureCoach by remember { mutableStateOf(true) }
     var isTrackTransitioning by remember { mutableStateOf(false) }
+    var showNavChrome by remember { mutableStateOf(true) }
 
     val coverCache = remember { HashMap<String, ImageBitmap>() }
     val loadCover: (String) -> ImageBitmap? = remember {
@@ -222,11 +224,14 @@ private fun MDVinylApp() {
                 .navigationBarsPadding()
         ) {
             // Z-LAYER 0: Turntable stays mounted and smoothly blurs/recedes behind overlays
+            val isTurntableObscured = activeTab != VinylZTab.TURNTABLE ||
+                showAppearanceSheet || showAlbumSleeve || showArtistPage || showShareStudio || showFlipCounter
             val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && turntableBlur > 0.dp) {
                 Modifier.blur(turntableBlur)
             } else {
                 Modifier
             }
+            val semanticsMod = if (isTurntableObscured) Modifier.clearAndSetSemantics {} else Modifier
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -236,6 +241,7 @@ private fun MDVinylApp() {
                         alpha = turntableAlpha
                     }
                     .then(blurMod)
+                    .then(semanticsMod)
             ) {
                 TurntableScreen(
                     preset = preset,
@@ -299,6 +305,8 @@ private fun MDVinylApp() {
                     useMlecTonearm = useMlecTonearm,
                     showGestureCoach = showGestureCoach,
                     isTrackTransitioning = isTrackTransitioning,
+                    showNavChrome = showNavChrome,
+                    onToggleNavChrome = { showNavChrome = !showNavChrome },
                     onDismissCoach = { showGestureCoach = false }
                 )
             }
@@ -314,6 +322,13 @@ private fun MDVinylApp() {
                     activeIndex = activePresetIndex,
                     coverLoader = loadCover,
                     fontFamily = activeFont,
+                    motion = motion,
+                    onGrooveTick = { feedback.playGrooveTick() },
+                    onOpenAlbum = { idx ->
+                        activePresetIndex = idx
+                        showAlbumSleeve = true
+                        feedback.playGrooveTick()
+                    },
                     onSelectAndSpin = { idx ->
                         activePresetIndex = idx
                         overrideStyle = null
@@ -355,7 +370,7 @@ private fun MDVinylApp() {
 
             // Authentic MD Vinyl Bottom Floating Bar: [Appearance] — [Library | Disc | Queue] — [Heart]
             AnimatedVisibility(
-                visible = !isIdleMode && !showAlbumSleeve && !showArtistPage && !showShareStudio,
+                visible = !isIdleMode && !showAlbumSleeve && !showArtistPage && !showShareStudio && !showAppearanceSheet && (activeTab != VinylZTab.TURNTABLE || showNavChrome),
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier

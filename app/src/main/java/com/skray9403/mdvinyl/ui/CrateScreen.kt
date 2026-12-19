@@ -1,6 +1,5 @@
 package com.skray9403.mdvinyl.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -8,24 +7,37 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,10 +53,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.skray9403.mdvinyl.data.VinylPreset
+import com.skray9403.mdvinyl.shader.DeviceMotion
+import com.skray9403.mdvinyl.theme.MdVinylTokens
 import kotlin.math.abs
 
 @Composable
@@ -60,266 +76,442 @@ fun CrateScreen(
     activeIndex: Int,
     coverLoader: (String) -> ImageBitmap?,
     fontFamily: FontFamily,
+    motion: DeviceMotion = DeviceMotion(),
+    onGrooveTick: () -> Unit = {},
+    onOpenAlbum: (Int) -> Unit = {},
     onSelectAndSpin: (Int) -> Unit
 ) {
-    var focusedIndex by remember(activeIndex) { mutableIntStateOf(activeIndex.coerceIn(0, (presets.size - 1).coerceAtLeast(0))) }
+    var is3DShelf by remember { mutableStateOf(true) }
+    var isPlaylistsTab by remember { mutableStateOf(false) }
+    var sortAscending by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    // Build deduplicated / filtered index list preserving original preset index
+    val displayEntries = remember(presets, isPlaylistsTab, sortAscending, searchQuery) {
+        val indexed = presets.mapIndexed { idx, p -> idx to p }
+            .distinctBy { it.second.title.lowercase() }
+        val tabFiltered = if (isPlaylistsTab) {
+            indexed.filterIndexed { i, _ -> i % 2 == 0 }
+        } else {
+            indexed
+        }
+        val queryFiltered = if (searchQuery.isBlank()) {
+            tabFiltered
+        } else {
+            val q = searchQuery.trim().lowercase()
+            tabFiltered.filter {
+                it.second.title.lowercase().contains(q) || it.second.style.lowercase().contains(q)
+            }
+        }
+        if (sortAscending) queryFiltered.sortedBy { it.second.title.lowercase() } else queryFiltered
+    }
+
+    var focusedPos by remember(displayEntries.size) {
+        val initial = displayEntries.indexOfFirst { it.first == activeIndex }.coerceAtLeast(0)
+        mutableIntStateOf(initial.coerceIn(0, (displayEntries.size - 1).coerceAtLeast(0)))
+    }
     var dragAccum by remember { mutableFloatStateOf(0f) }
-    var isSleeveOpen by remember { mutableStateOf(false) }
     val density = LocalDensity.current.density
 
-    val current = presets.getOrNull(focusedIndex) ?: return
+    val focusedPreset = displayEntries.getOrNull(focusedPos)?.second ?: presets.firstOrNull() ?: return
 
-    Column(
+    // Full-screen touch-blocking container so Turntable beneath never receives stray taps
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = 14.dp, bottom = 104.dp, start = 20.dp, end = 20.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "Record Crate",
-                    color = Color.White,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = fontFamily
-                )
-                Text(
-                    text = "Flick vertically · Tap sleeve to peek & spin",
-                    color = Color.White.copy(alpha = 0.6f),
-                    fontSize = 12.sp
-                )
-            }
-            Text(
-                text = "${focusedIndex + 1} / ${presets.size}",
-                color = Color.White.copy(alpha = 0.72f),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.1f))
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            )
-        }
-
-        // 3D Vertical Record-Store Crate Stack (real MD Vinyl phone crate flip!)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .pointerInput(presets.size) {
-                    detectVerticalDragGestures(
-                        onDragEnd = { dragAccum = 0f },
-                        onDragCancel = { dragAccum = 0f },
-                        onVerticalDrag = { _, dragAmount ->
-                            dragAccum += dragAmount
-                            val threshold = 78f
-                            if (dragAccum > threshold && focusedIndex > 0) {
-                                focusedIndex -= 1
-                                isSleeveOpen = false
-                                dragAccum = 0f
-                            } else if (dragAccum < -threshold && focusedIndex < presets.lastIndex) {
-                                focusedIndex += 1
-                                isSleeveOpen = false
-                                dragAccum = 0f
-                            }
-                        }
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        focusedPreset.bgColor.copy(alpha = 0.94f),
+                        Color(0xFF0E0E12).copy(alpha = 0.96f)
                     )
-                },
-            contentAlignment = Alignment.Center
+                )
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {}
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 10.dp, bottom = 88.dp, start = 16.dp, end = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            val start = (focusedIndex - 3).coerceAtLeast(0)
-            val end = (focusedIndex + 3).coerceAtMost(presets.lastIndex)
-
-            for (idx in start..end) {
-                val diff = idx - focusedIndex
-                val absDiff = abs(diff)
-                val item = presets[idx]
-                val cover = remember(item.coverAsset) { coverLoader(item.coverAsset) }
-
-                val targetTransY = diff * 124f
-                val targetScale = (1f - absDiff * 0.10f).coerceAtLeast(0.65f)
-                val targetRotX = when {
-                    diff < 0 -> -24f - absDiff * 4f
-                    diff > 0 -> 18f + absDiff * 3f
-                    else -> 0f
-                }
-                val targetAlpha = (1f - absDiff * 0.24f).coerceAtLeast(0.18f)
-
-                val animY by animateFloatAsState(
-                    targetValue = targetTransY,
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
-                    label = "crateY_$idx"
-                )
-                val animScale by animateFloatAsState(
-                    targetValue = targetScale,
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
-                    label = "crateS_$idx"
-                )
-                val animRotX by animateFloatAsState(
-                    targetValue = targetRotX,
-                    animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
-                    label = "crateR_$idx"
-                )
-                val peekOffset by animateFloatAsState(
-                    targetValue = if (diff == 0 && isSleeveOpen) -52f else if (diff == 0) -22f else 0f,
-                    animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
-                    label = "peek_$idx"
-                )
-
+            // Authentic MD Vinyl Top Bar: [Sort] — [Albums | Playlists] — [Grid <-> 3D Shelf]
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(
                     modifier = Modifier
-                        .zIndex(10f - absDiff)
-                        .graphicsLayer {
-                            translationY = animY
-                            scaleX = animScale
-                            scaleY = animScale
-                            rotationX = animRotX
-                            alpha = targetAlpha
-                            cameraDistance = 16f * density
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (sortAscending) MdVinylTokens.AccentColor else Color.White.copy(alpha = 0.14f))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                        .clickable {
+                            sortAscending = !sortAscending
+                            onGrooveTick()
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    // Peeking Vinyl Disc behind cardboard jacket
-                    if (diff == 0) {
+                    Icon(
+                        imageVector = Icons.Rounded.SwapVert,
+                        contentDescription = "Sort Library",
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+
+                // Segmented Albums | Playlists Pill
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(false to "Albums", true to "Playlists").forEach { (isPl, label) ->
+                        val sel = isPlaylistsTab == isPl
                         Box(
                             modifier = Modifier
-                                .size(226.dp)
-                                .offset(y = peekOffset.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(item.accentColor, item.bgColor, Color(0xFF101116))
-                                    )
-                                )
-                                .border(1.5.dp, Color.White.copy(alpha = 0.28f), CircleShape),
-                            contentAlignment = Alignment.Center
+                                .background(if (sel) Color.White else Color.Transparent)
+                                .clickable {
+                                    isPlaylistsTab = isPl
+                                    onGrooveTick()
+                                }
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(84.dp)
-                                    .clip(CircleShape)
-                                    .background(item.labelBgColor)
+                            Text(
+                                text = label,
+                                color = if (sel) Color(0xFF141418) else Color.White.copy(alpha = 0.8f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
+                }
 
-                    // Physical Cardboard Record Sleeve
-                    Box(
+                // Grid <-> 3D Vinyl Crate Toggle
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                        .clickable {
+                            is3DShelf = !is3DShelf
+                            onGrooveTick()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (is3DShelf) Icons.Rounded.GridView else Icons.Rounded.ViewCarousel,
+                        contentDescription = if (is3DShelf) "Switch to Grid View" else "Switch to 3D Crate",
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+
+            // Clean Pill Search Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.24f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.65f),
+                    modifier = Modifier.size(17.dp)
+                )
+                Box(modifier = Modifier.weight(1f)) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            text = if (isPlaylistsTab) "Search playlists..." else "Search records...",
+                            color = Color.White.copy(alpha = 0.5f),
+                            fontSize = 13.sp
+                        )
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                        cursorBrush = SolidColor(MdVinylTokens.AccentColor),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (searchQuery.isNotEmpty()) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Clear Search",
+                        tint = Color.White.copy(alpha = 0.7f),
                         modifier = Modifier
-                            .size(246.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(item.accentColor, item.bgColor, Color(0xFF121318))
-                                )
-                            )
-                            .border(1.2.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(18.dp))
-                            .clickable {
-                                if (diff == 0) {
-                                    isSleeveOpen = !isSleeveOpen
-                                } else {
-                                    focusedIndex = idx
-                                    isSleeveOpen = false
-                                }
-                            }
+                            .size(16.dp)
+                            .clickable { searchQuery = "" }
+                    )
+                }
+            }
+
+            // Main Content: 3D Record Crate (Vertical Portrait / Horizontal Landscape Cover-Flow) or 3-Column Grid
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                val isLandscape = maxWidth > maxHeight
+                if (!is3DShelf) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(if (isLandscape) 5 else 3),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
                     ) {
-                        if (cover != null) {
-                            Image(
-                                bitmap = cover,
-                                contentDescription = item.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        // Bottom scrim + sleeve spine title
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .align(Alignment.BottomStart)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f))
-                                    )
-                                )
-                                .padding(14.dp)
-                        ) {
-                            Column {
+                        itemsIndexed(displayEntries) { _, (origIdx, preset) ->
+                            val bmp = remember(preset.coverAsset) { coverLoader(preset.coverAsset) }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenAlbum(origIdx) },
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(preset.bgColor)
+                                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                                ) {
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp,
+                                            contentDescription = preset.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = item.style.uppercase(),
-                                    color = Color.White.copy(alpha = 0.72f),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 1.4.sp
-                                )
-                                Text(
-                                    text = item.title,
+                                    text = preset.title,
                                     color = Color.White,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = fontFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
                     }
-                }
-            }
-        }
+                } else if (isLandscape) {
+                    // Horizontal 3D Record-Store Cover-Flow Shelf (iPad / Landscape)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(displayEntries.size) {
+                                detectHorizontalDragGestures(
+                                    onHorizontalDrag = { _, dragAmount ->
+                                        dragAccum += dragAmount
+                                        if (dragAccum < -60f && focusedPos < displayEntries.lastIndex) {
+                                            focusedPos++
+                                            dragAccum = 0f
+                                            onGrooveTick()
+                                        } else if (dragAccum > 60f && focusedPos > 0) {
+                                            focusedPos--
+                                            dragAccum = 0f
+                                            onGrooveTick()
+                                        }
+                                    },
+                                    onDragEnd = { dragAccum = 0f }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val range = (focusedPos - 4).coerceAtLeast(0)..(focusedPos + 4).coerceAtMost(displayEntries.lastIndex)
+                        for (pos in range) {
+                            val rel = pos - focusedPos
+                            val (origIdx, item) = displayEntries[pos]
+                            val bmp = remember(item.coverAsset) { coverLoader(item.coverAsset) }
+                            val tx by animateFloatAsState(
+                                targetValue = rel * 110f,
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+                                label = "cfX$pos"
+                            )
+                            val rotY by animateFloatAsState(
+                                targetValue = (rel * -28f + motion.tiltX * 10f).coerceIn(-68f, 68f),
+                                animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+                                label = "cfRot$pos"
+                            )
+                            val scale by animateFloatAsState(
+                                targetValue = if (rel == 0) 1.0f else (0.86f - abs(rel) * 0.05f).coerceAtLeast(0.65f),
+                                label = "cfScale$pos"
+                            )
+                            val cardSide = (maxHeight * 0.82f).coerceAtMost(240.dp)
+                            Box(
+                                modifier = Modifier
+                                    .zIndex(20f - abs(rel).toFloat())
+                                    .size(cardSide)
+                                    .graphicsLayer {
+                                        translationX = tx * density
+                                        rotationY = rotY
+                                        scaleX = scale
+                                        scaleY = scale
+                                        cameraDistance = 14f * density
+                                        alpha = (1f - abs(rel) * 0.14f).coerceAtLeast(0.35f)
+                                    }
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(item.bgColor)
+                                    .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        if (rel == 0) onOpenAlbum(origIdx)
+                                        else {
+                                            focusedPos = pos
+                                            onGrooveTick()
+                                        }
+                                    }
+                            ) {
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp,
+                                        contentDescription = item.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Portrait Vertical 3D Record Crate with Gyroscope Pitch Tilt + Front 3D Spine + Haptic Click-Wheel
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(displayEntries.size) {
+                                detectVerticalDragGestures(
+                                    onVerticalDrag = { _, dragAmount ->
+                                        dragAccum += dragAmount
+                                        if (dragAccum < -58f && focusedPos < displayEntries.lastIndex) {
+                                            focusedPos++
+                                            dragAccum = 0f
+                                            onGrooveTick()
+                                        } else if (dragAccum > 58f && focusedPos > 0) {
+                                            focusedPos--
+                                            dragAccum = 0f
+                                            onGrooveTick()
+                                        }
+                                    },
+                                    onDragEnd = { dragAccum = 0f }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val range = (focusedPos - 3).coerceAtLeast(0)..(focusedPos + 3).coerceAtMost(displayEntries.lastIndex)
+                        for (pos in range) {
+                            val rel = pos - focusedPos
+                            val (origIdx, item) = displayEntries[pos]
+                            val bmp = remember(item.coverAsset) { coverLoader(item.coverAsset) }
 
-        // Bottom Controls: Step Up/Down + Spin on Turntable
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-            AnimatedVisibility(visible = isSleeveOpen) {
-                Text(
-                    text = "Side A · ${current.style} pressing (${current.bgHex}) · Ready to drop needle",
-                    color = Color.White.copy(alpha = 0.78f),
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(bottom = 10.dp)
-                )
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .clickable { if (focusedIndex > 0) { focusedIndex -= 1; isSleeveOpen = false } },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Previous Sleeve", tint = Color.White)
-                }
+                            val offsetY by animateFloatAsState(
+                                targetValue = rel * 78f,
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+                                label = "crateY$pos"
+                            )
+                            val pitchX by animateFloatAsState(
+                                targetValue = ((-44f - rel * 4f) + motion.tiltY * 14f).coerceIn(-68f, -12f),
+                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessLow),
+                                label = "cratePitch$pos"
+                            )
+                            val scale by animateFloatAsState(
+                                targetValue = if (rel == 0) 1.0f else (0.92f - abs(rel) * 0.04f).coerceAtLeast(0.76f),
+                                label = "crateScale$pos"
+                            )
 
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.White)
-                        .clickable { onSelectAndSpin(focusedIndex) }
-                        .padding(horizontal = 22.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Rounded.Album, contentDescription = null, tint = Color(0xFF0D0D0F), modifier = Modifier.size(18.dp))
-                    Text("Spin on Turntable", color = Color(0xFF0D0D0F), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .clickable { if (focusedIndex < presets.lastIndex) { focusedIndex += 1; isSleeveOpen = false } },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next Sleeve", tint = Color.White)
+                            Column(
+                                modifier = Modifier
+                                    .zIndex(20f - abs(rel).toFloat())
+                                    .width(284.dp)
+                                    .graphicsLayer {
+                                        translationY = offsetY * density
+                                        rotationX = pitchX
+                                        rotationY = (motion.tiltX * 8f).coerceIn(-10f, 10f)
+                                        scaleX = scale
+                                        scaleY = scale
+                                        cameraDistance = 14f * density
+                                        alpha = (1f - abs(rel) * 0.14f).coerceAtLeast(0.45f)
+                                    }
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(item.bgColor)
+                                    .border(
+                                        width = if (rel == 0) 1.5.dp else 1.dp,
+                                        color = Color.White.copy(alpha = if (rel == 0) 0.42f else 0.16f),
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable {
+                                        if (rel == 0) onOpenAlbum(origIdx)
+                                        else {
+                                            focusedPos = pos
+                                            onGrooveTick()
+                                        }
+                                    }
+                            ) {
+                                // Front cover artwork
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(216.dp)
+                                        .background(item.bgColor)
+                                ) {
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp,
+                                            contentDescription = item.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
+                                // Authentic 3D Record Spine along bottom edge (single title + pressing style, no duplicates)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(Color.Black.copy(alpha = 0.62f))
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = item.title,
+                                        color = Color.White,
+                                        fontFamily = fontFamily,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = item.style.uppercase(),
+                                        color = Color.White.copy(alpha = 0.65f),
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.8.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -58,7 +60,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.skray9403.mdvinyl.data.MdVinylMlecAssets
 import com.skray9403.mdvinyl.data.MlecSurfaceTexture
+import com.skray9403.mdvinyl.data.rememberMlecBitmap
 import com.skray9403.mdvinyl.data.VinylPreset
 import com.skray9403.mdvinyl.shader.DeviceMotion
 import com.skray9403.mdvinyl.shader.VinylDiscCanvas
@@ -89,142 +93,212 @@ fun QueueOverlay(
     onToggleRepeat: () -> Unit,
     onSelectTrack: (Int) -> Unit
 ) {
-    Column(
+    val activePreset = presets.getOrNull(activeIndex) ?: presets.firstOrNull() ?: return
+    val activeCover = remember(activePreset.coverAsset) { coverLoader(activePreset.coverAsset) }
+    val paperBmp = rememberMlecBitmap(MdVinylMlecAssets.PAPER_TEXTURE)
+
+    // Finite album queue: deduplicated upcoming tracks from this record
+    val queueEntries = remember(presets, activeIndex) {
+        val unique = presets.mapIndexed { idx, p -> idx to p }
+            .distinctBy { it.second.title.lowercase() }
+        val startPos = unique.indexOfFirst { it.first == activeIndex }.coerceAtLeast(0)
+        val rotated = unique.drop(startPos) + unique.take(startPos)
+        rotated.take(16)
+    }
+
+    // Full-screen touch-blocking container tinted with active album color (matching Jalock 04:28-04:44)
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = 18.dp, bottom = 96.dp)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        activePreset.bgColor.copy(alpha = 0.94f),
+                        Color(0xFF0E0E12).copy(alpha = 0.96f)
+                    )
+                )
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {}
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxSize()
+                .padding(top = 18.dp, bottom = 92.dp, end = 16.dp),
+            verticalAlignment = Alignment.Top
         ) {
-            Column {
-                Text(
-                    text = "Queue",
-                    color = deckTheme.contentColor,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Tap any sleeve to spin immediately",
-                    color = deckTheme.mutedContentColor,
-                    fontSize = 12.sp
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // LEFT COLUMN: Pinned Peeking Large Album Sleeve + "FROM ALBUM" + Shuffle/Repeat
+            Column(
+                modifier = Modifier
+                    .width(134.dp)
+                    .padding(top = 34.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(if (shuffleOn) MdVinylTokens.AccentColor else deckTheme.glassBg)
-                        .border(1.dp, deckTheme.glassBorder, CircleShape)
-                        .clickable { onToggleShuffle() },
-                    contentAlignment = Alignment.Center
+                        .offset(x = (-22).dp)
+                        .size(144.dp)
+                        .shadow(18.dp, RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp))
+                        .clip(RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp))
+                        .background(activePreset.bgColor)
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp))
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Shuffle,
-                        contentDescription = "Shuffle",
-                        tint = if (shuffleOn) Color.White else deckTheme.contentColor,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(if (repeatOn) MdVinylTokens.AccentColor else deckTheme.glassBg)
-                        .border(1.dp, deckTheme.glassBorder, CircleShape)
-                        .clickable { onToggleRepeat() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Repeat,
-                        contentDescription = "Repeat",
-                        tint = if (repeatOn) Color.White else deckTheme.contentColor,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            itemsIndexed(presets.take(40)) { idx, item ->
-                val isCurrent = idx == activeIndex
-                val art = remember(item.coverAsset) { coverLoader(item.coverAsset) }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(end = 18.dp)
-                        .clip(RoundedCornerShape(topEnd = 18.dp, bottomEnd = 18.dp))
-                        .background(
-                            if (isCurrent) MdVinylTokens.AccentColor.copy(alpha = 0.22f)
-                            else deckTheme.glassBg.copy(alpha = 0.5f)
+                    if (activeCover != null) {
+                        Image(
+                            bitmap = activeCover,
+                            contentDescription = activePreset.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
                         )
-                        .clickable { onSelectTrack(idx) }
-                        .padding(vertical = 6.dp, horizontal = 0.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    }
+                    if (paperBmp != null) {
+                        Image(
+                            bitmap = paperBmp,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            alpha = 0.14f,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.padding(start = 14.dp, end = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    // Authentic left-peeking large album cover
+                    Text(
+                        text = "FROM RECORD",
+                        color = Color.White.copy(alpha = 0.55f),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
+                    Text(
+                        text = activePreset.title,
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.padding(start = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Box(
                         modifier = Modifier
-                            .size(66.dp)
-                            .offset(x = (-10).dp)
-                            .clip(RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp))
-                            .background(item.bgColor)
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp))
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(if (shuffleOn) MdVinylTokens.AccentColor else Color.White.copy(alpha = 0.14f))
+                            .clickable { onToggleShuffle() },
+                        contentAlignment = Alignment.Center
                     ) {
-                        if (art != null) {
-                            Image(
-                                bitmap = art,
-                                contentDescription = item.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
+                        Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle", tint = Color.White, modifier = Modifier.size(16.dp))
                     }
-                    Column(
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 6.dp, end = 12.dp)
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(if (repeatOn) MdVinylTokens.AccentColor else Color.White.copy(alpha = 0.14f))
+                            .clickable { onToggleRepeat() },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (isCurrent) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(MdVinylTokens.AccentColor)
+                        Icon(Icons.Rounded.Repeat, contentDescription = "Repeat", tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+
+            // RIGHT COLUMN: Clean Finite Record Queue List (zero duplicate titles!)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(start = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Queue",
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 6.dp, bottom = 4.dp)
+                )
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp)
+                ) {
+                    itemsIndexed(queueEntries) { pos, (origIdx, item) ->
+                        val isCurrent = origIdx == activeIndex
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (isCurrent) Color.White.copy(alpha = 0.18f)
+                                    else Color.Transparent
+                                )
+                                .clickable { onSelectTrack(origIdx) }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = if (isCurrent) "▶" else "${pos + 1}",
+                                color = if (isCurrent) MdVinylTokens.AccentColor else Color.White.copy(alpha = 0.45f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.width(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title,
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${item.style.replaceFirstChar { it.uppercase() }} Pressing · Side ${if (pos < 8) "A" else "B"}",
+                                    color = Color.White.copy(alpha = 0.6f),
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Text(
-                                text = item.title,
-                                color = deckTheme.contentColor,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
-                        Text(
-                            text = "${item.style.replaceFirstChar { it.uppercase() }} Pressing · 33⅓ RPM",
-                            color = deckTheme.mutedContentColor,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
             }
         }
     }
 }
+
+private data class VinylSwatchOption(
+    val styleId: String?,
+    val mlecTexture: MlecSurfaceTexture,
+    val label: String,
+    val primaryColor: Color,
+    val secondaryColor: Color
+)
+
+private val VISUAL_VINYL_SWATCHES = listOf(
+    VinylSwatchOption(null, MlecSurfaceTexture.AUTO, "Auto", Color(0xFF916AFF), Color(0xFF1F1F24)),
+    VinylSwatchOption("classic", MlecSurfaceTexture.VINYL_BASE, "Black", Color(0xFF17171B), Color(0xFF34343C)),
+    VinylSwatchOption("marble", MlecSurfaceTexture.MARBLE, "Marble", Color(0xFFE6DCEB), Color(0xFF9E87B8)),
+    VinylSwatchOption("splatter", MlecSurfaceTexture.SPLATTER, "Splatter", Color(0xFFF4A8B8), Color(0xFF21161C)),
+    VinylSwatchOption("yolk", MlecSurfaceTexture.YOLK, "Yolk", Color(0xFFFFC13B), Color(0xFFFFF4D6)),
+    VinylSwatchOption("split", MlecSurfaceTexture.SPLIT_1, "Split", Color(0xFF00A790), Color(0xFFE74C3C)),
+    VinylSwatchOption("fluid", MlecSurfaceTexture.BRUSH_2, "Brush", Color(0xFF5D7CF5), Color(0xFF1F2B57)),
+    VinylSwatchOption("glitter", MlecSurfaceTexture.NOISE, "Grain", Color(0xFFD9B6FF), Color(0xFF533483)),
+    VinylSwatchOption("sparkle", MlecSurfaceTexture.NONE, "Shader", Color(0xFF00D4FF), Color(0xFF0A2463))
+)
 
 @Composable
 fun AppearanceBottomSheet(
@@ -247,207 +321,168 @@ fun AppearanceBottomSheet(
     onReplayCoach: () -> Unit = {}
 ) {
     val activePreset = presets.getOrNull(activePresetIndex)
-    val currentStyle = overrideStyle ?: activePreset?.style ?: "fluid"
+    val currentStyle = overrideStyle ?: activePreset?.style
 
+    // Sleek 2-Row Visual Swatch Tray directly below the live spinning disc (matching Jalock 04:16)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
             .background(Color(0xF5141418))
-            .border(1.dp, MdVinylTokens.IconBorderDark, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .border(1.dp, MdVinylTokens.IconBorderDark, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {}
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Compact Header + Hardware Pills
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text("Appearance & Vinyl", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text("Live preview directly on turntable", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
-            }
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.12f))
-                    .clickable { onDismiss() }
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
-            ) {
-                Text("Done", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        // Row 1: Vinyl Styles
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(ALL_VINYL_STYLES) { _, (id, label) ->
-                val selected = currentStyle == id
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(if (selected) MdVinylTokens.AccentColor else Color.White.copy(alpha = 0.08f))
-                        .clickable { onSelectStyle(id) }
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                ) {
-                    Text(
-                        text = label,
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                    )
-                }
-            }
-        }
-
-        // Row 2: Deck Plinth Theme Swatches + RPM + Font
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                MdDeckThemes.forEach { th ->
-                    val sel = activeTheme.id == th.id
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (th.isDynamic) {
-                                    Brush.sweepGradient(
-                                        listOf(MdVinylTokens.AccentColor, Color(0xFFF7B500), Color(0xFF00A790), MdVinylTokens.AccentColor)
-                                    )
-                                } else {
-                                    Brush.linearGradient(listOf(th.bg, th.bg))
-                                }
-                            )
-                            .border(
-                                width = if (sel) 2.5.dp else 1.dp,
-                                color = if (sel) MdVinylTokens.AccentColor else Color.White.copy(alpha = 0.25f),
-                                shape = CircleShape
-                            )
-                            .clickable { onSelectTheme(th) }
-                    )
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.1f))
                         .clickable { onToggleRpm() }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Text(if (is45Rpm) "45 RPM" else "33⅓ RPM", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.1f))
-                        .clickable { onSelectFont((selectedFontIndex + 1) % 4) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .background(if (useMlecTonearm) MdVinylTokens.AccentColor.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.1f))
+                        .clickable { onToggleMlecTonearm() }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
-                    Text("Font ${selectedFontIndex + 1}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (useMlecTonearm) "MLEC Arm" else "Vector Arm", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
-            }
-        }
-
-        // Row 2b: Authentic MLEC PNG Surface Textures + Tonearm Toggle + Lottie Coach Replay
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "MLEC TEXTURE",
-                color = Color.White.copy(alpha = 0.55f),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(if (useMlecTonearm) MdVinylTokens.AccentColor.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.08f))
-                        .border(1.dp, if (useMlecTonearm) MdVinylTokens.AccentColor else Color.White.copy(alpha = 0.12f), CircleShape)
-                        .clickable { onToggleMlecTonearm() }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .background(Color.White.copy(alpha = 0.1f))
+                        .clickable { onSelectFont((selectedFontIndex + 1) % 4) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
-                    Text(
-                        text = if (useMlecTonearm) "MLEC Arm" else "Vector Arm",
-                        color = Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Text("Aa ${selectedFontIndex + 1}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.08f))
                         .clickable { onReplayCoach() }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .padding(horizontal = 9.dp, vertical = 5.dp)
                 ) {
-                    Text("Coach", color = Color.White.copy(alpha = 0.85f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    Text("?", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .clickable { onDismiss() }
+                    .padding(horizontal = 14.dp, vertical = 5.dp)
+            ) {
+                Text("Done", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(MlecSurfaceTexture.entries) { _, tex ->
-                val sel = tex == selectedMlecTexture
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(if (sel) MdVinylTokens.AccentColor else Color.White.copy(alpha = 0.08f))
-                        .clickable { onSelectMlecTexture(tex) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+
+        // ROW 1: Circular Mini-Vinyl Pressing Previews (combines Vinyl Style + MLEC Surface Texture!)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            itemsIndexed(VISUAL_VINYL_SWATCHES) { _, swatch ->
+                val selected = selectedMlecTexture == swatch.mlecTexture &&
+                    (swatch.styleId == null || currentStyle == swatch.styleId)
+                val previewBmp = rememberMlecBitmap(swatch.mlecTexture.assetPath)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.clickable {
+                        onSelectStyle(swatch.styleId)
+                        onSelectMlecTexture(swatch.mlecTexture)
+                    }
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.sweepGradient(
+                                    listOf(swatch.primaryColor, swatch.secondaryColor, swatch.primaryColor)
+                                )
+                            )
+                            .border(
+                                width = if (selected) 2.5.dp else 1.dp,
+                                color = if (selected) MdVinylTokens.AccentColor else Color.White.copy(alpha = 0.25f),
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (previewBmp != null) {
+                            Image(
+                                bitmap = previewBmp,
+                                contentDescription = swatch.label,
+                                contentScale = ContentScale.Crop,
+                                alpha = 0.72f,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                            )
+                        }
+                        // Mini center vinyl label + spindle hole
+                        Box(
+                            modifier = Modifier
+                                .size(15.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.88f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(4.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF141418))
+                            )
+                        }
+                    }
                     Text(
-                        text = tex.label,
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium
+                        text = swatch.label,
+                        color = if (selected) Color.White else Color.White.copy(alpha = 0.6f),
+                        fontSize = 10.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                     )
                 }
             }
         }
 
-        // Row 3: CustomVinylPresetData.plist Strip
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(presets.take(36)) { idx, p ->
-                val sel = idx == activePresetIndex
-                Row(
+        // ROW 2: Rounded-Square Deck Plinth Color / Gradient Swatches
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            itemsIndexed(MdDeckThemes) { _, th ->
+                val sel = activeTheme.id == th.id
+                Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (sel) MdVinylTokens.AccentColor.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f))
-                        .border(
-                            1.dp,
-                            if (sel) MdVinylTokens.AccentColor else Color.White.copy(alpha = 0.1f),
-                            RoundedCornerShape(14.dp)
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (th.isDynamic) {
+                                Brush.sweepGradient(
+                                    listOf(MdVinylTokens.AccentColor, Color(0xFFF7B500), Color(0xFF00A790), MdVinylTokens.AccentColor)
+                                )
+                            } else {
+                                Brush.linearGradient(listOf(th.bg, th.bg.copy(alpha = 0.85f)))
+                            }
                         )
-                        .clickable { onSelectPresetIndex(idx) }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clip(CircleShape)
-                            .background(p.accentColor)
-                            .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
-                    )
-                    Text(
-                        text = p.title,
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.width(86.dp)
-                    )
-                }
+                        .border(
+                            width = if (sel) 2.5.dp else 1.dp,
+                            color = if (sel) MdVinylTokens.AccentColor else Color.White.copy(alpha = 0.28f),
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .clickable { onSelectTheme(th) }
+                )
             }
         }
     }
