@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -70,7 +71,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.skray9403.mdvinyl.data.MdVinylMlecAssets
+import com.skray9403.mdvinyl.data.MlecSurfaceTexture
 import com.skray9403.mdvinyl.data.VinylPreset
+import com.skray9403.mdvinyl.data.rememberMlecBitmap
 import com.skray9403.mdvinyl.shader.DeviceMotion
 import com.skray9403.mdvinyl.shader.VinylDiscCanvas
 import com.skray9403.mdvinyl.theme.DeckTheme
@@ -101,7 +105,12 @@ fun TurntableScreen(
     onOpenAlbumSleeve: () -> Unit,
     onOpenArtistPage: () -> Unit,
     onOpenShareStudio: () -> Unit,
-    onOpenFlipCounter: () -> Unit
+    onOpenFlipCounter: () -> Unit,
+    mlecTexture: MlecSurfaceTexture = MlecSurfaceTexture.AUTO,
+    useMlecTonearm: Boolean = true,
+    showGestureCoach: Boolean = false,
+    isTrackTransitioning: Boolean = false,
+    onDismissCoach: () -> Unit = {}
 ) {
     var rotationDeg by remember { mutableFloatStateOf(0f) }
     var angularVelocity by remember { mutableFloatStateOf(0f) }
@@ -177,12 +186,19 @@ fun TurntableScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = null,
-                        tint = if (isLiveSynced) Color(0xFF4ADE80) else MdVinylTokens.AccentColor,
-                        modifier = Modifier.size(15.dp)
-                    )
+                    if (isTrackTransitioning || !isLiveSynced) {
+                        MdVinylLoadingBadge(
+                            isLightTheme = deckTheme.isLight,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = Color(0xFF4ADE80),
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                     Text(
                         text = if (isLiveSynced) "Live Media Sync" else "Tap to Sync Player",
                         color = deckTheme.contentColor,
@@ -249,11 +265,21 @@ fun TurntableScreen(
                     .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp))
                     .clickable { onOpenAlbumSleeve() }
             ) {
+                val paperBmp = rememberMlecBitmap(MdVinylMlecAssets.PAPER_TEXTURE)
                 if (coverArt != null) {
                     Image(
                         bitmap = coverArt,
                         contentDescription = "Open Album Sleeve",
                         contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                if (paperBmp != null) {
+                    Image(
+                        bitmap = paperBmp,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alpha = 0.16f,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -271,6 +297,7 @@ fun TurntableScreen(
                     .size(discSize)
                     .pointerInput(Unit) {
                         detectTapGestures(onTap = {
+                            onDismissCoach()
                             if (isIdleMode) onToggleIdleMode() else onTogglePlay()
                         })
                     }
@@ -288,6 +315,11 @@ fun TurntableScreen(
                         )
                     }
             ) {
+                val activeStyleKey = overrideStyle ?: preset.style
+                val surfacePath = MdVinylMlecAssets.resolveSurfacePath(mlecTexture, activeStyleKey)
+                val surfaceBmp = rememberMlecBitmap(surfacePath)
+                val labelBmp = rememberMlecBitmap(MdVinylMlecAssets.VINYL_LABEL)
+
                 VinylDiscCanvas(
                     preset = preset,
                     overrideStyle = overrideStyle,
@@ -296,6 +328,41 @@ fun TurntableScreen(
                     motion = motion,
                     modifier = Modifier.fillMaxSize()
                 )
+                if (surfaceBmp != null) {
+                    Image(
+                        bitmap = surfaceBmp,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alpha = if (surfacePath == MdVinylMlecAssets.VINYL_BASE) 0.24f else 0.36f,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .graphicsLayer { rotationZ = rotationDeg }
+                    )
+                }
+                if (labelBmp != null) {
+                    Image(
+                        bitmap = labelBmp,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alpha = 0.22f,
+                        modifier = Modifier
+                            .size(discSize * 0.35f)
+                            .align(Alignment.Center)
+                            .clip(CircleShape)
+                            .graphicsLayer { rotationZ = rotationDeg }
+                    )
+                }
+                AnimatedVisibility(
+                    visible = showGestureCoach && !isIdleMode,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 14.dp)
+                ) {
+                    MdVinylTapCoach(modifier = Modifier.size(62.dp))
+                }
             }
 
             // Right-mounted interactive Tonearm (drop to seek, drag past center to skip!)
@@ -308,6 +375,7 @@ fun TurntableScreen(
                     .pointerInput(progressFraction, isPlaying) {
                         detectDragGestures(
                             onDragStart = {
+                                onDismissCoach()
                                 isDraggingArm = true
                                 draggedFraction = progressFraction.coerceIn(0f, 1f)
                                 lastTickStep = (draggedFraction * 16f).toInt()
@@ -337,6 +405,34 @@ fun TurntableScreen(
                         )
                     }
             ) {
+                val baseBmp = rememberMlecBitmap(MdVinylMlecAssets.TONEARM_BASE)
+                val armBmp = rememberMlecBitmap(
+                    if (deckTheme.isLight) MdVinylMlecAssets.TONEARM_DARK else MdVinylMlecAssets.TONEARM_SILVER
+                )
+                if (useMlecTonearm && armBmp != null) {
+                    if (baseBmp != null) {
+                        Image(
+                            bitmap = baseBmp,
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 4.dp, end = 4.dp)
+                                .size(width = 56.dp, height = 80.dp)
+                        )
+                    }
+                    Image(
+                        bitmap = armBmp,
+                        contentDescription = "Interactive Tonearm",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                rotationZ = armDeg
+                                transformOrigin = TransformOrigin(0.56f, 0.14f)
+                            }
+                    )
+                } else {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val pivot = Offset(size.width * 0.54f, size.height * 0.14f)
                     // Base plate
@@ -383,6 +479,17 @@ fun TurntableScreen(
                             style = Stroke(width = 2f)
                         )
                     }
+                }
+                }
+                AnimatedVisibility(
+                    visible = showGestureCoach && !isIdleMode,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = (-14).dp)
+                ) {
+                    MdVinylDragCoach(modifier = Modifier.size(56.dp))
                 }
             }
         }

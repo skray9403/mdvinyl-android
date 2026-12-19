@@ -63,6 +63,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.skray9403.mdvinyl.audio.NeedleFeedbackEngine
+import com.skray9403.mdvinyl.data.MlecSurfaceTexture
 import com.skray9403.mdvinyl.data.VinylAssetRepository
 import com.skray9403.mdvinyl.media.MediaSyncRepository
 import com.skray9403.mdvinyl.shader.AmbientMeshBackdrop
@@ -74,6 +75,7 @@ import com.skray9403.mdvinyl.ui.AppearanceBottomSheet
 import com.skray9403.mdvinyl.ui.ArtistPageModal
 import com.skray9403.mdvinyl.ui.CrateScreen
 import com.skray9403.mdvinyl.ui.FlipCounterDrawer
+import com.skray9403.mdvinyl.ui.MdVinylSplashOverlay
 import com.skray9403.mdvinyl.ui.QueueOverlay
 import com.skray9403.mdvinyl.ui.ShareStudioModal
 import com.skray9403.mdvinyl.ui.TurntableScreen
@@ -117,6 +119,11 @@ private fun MDVinylApp() {
     val presets = remember { VinylAssetRepository.loadPresets(context) }
     val feedback = remember { NeedleFeedbackEngine(context) }
     DisposableEffect(Unit) { onDispose { feedback.release() } }
+    var selectedMlecTexture by remember { mutableStateOf(MlecSurfaceTexture.AUTO) }
+    var useMlecTonearm by remember { mutableStateOf(true) }
+    var showSplash by remember { mutableStateOf(true) }
+    var showGestureCoach by remember { mutableStateOf(true) }
+    var isTrackTransitioning by remember { mutableStateOf(false) }
 
     val coverCache = remember { HashMap<String, ImageBitmap>() }
     val loadCover: (String) -> ImageBitmap? = remember {
@@ -132,6 +139,11 @@ private fun MDVinylApp() {
 
     var activeTab by remember { mutableStateOf(VinylZTab.TURNTABLE) }
     var activePresetIndex by remember { mutableIntStateOf(1.coerceAtMost(presets.lastIndex.coerceAtLeast(0))) }
+    LaunchedEffect(activePresetIndex) {
+        isTrackTransitioning = true
+        delay(420)
+        isTrackTransitioning = false
+    }
     var overrideStyle by remember { mutableStateOf<String?>(null) }
     var activeTheme by remember { mutableStateOf(MdDeckThemes.first()) }
     var demoPlaying by remember { mutableStateOf(false) }
@@ -282,7 +294,12 @@ private fun MDVinylApp() {
                     onOpenAlbumSleeve = { showAlbumSleeve = true },
                     onOpenArtistPage = { showArtistPage = true },
                     onOpenShareStudio = { showShareStudio = true },
-                    onOpenFlipCounter = { showFlipCounter = true }
+                    onOpenFlipCounter = { showFlipCounter = true },
+                    mlecTexture = selectedMlecTexture,
+                    useMlecTonearm = useMlecTonearm,
+                    showGestureCoach = showGestureCoach,
+                    isTrackTransitioning = isTrackTransitioning,
+                    onDismissCoach = { showGestureCoach = false }
                 )
             }
 
@@ -445,7 +462,12 @@ private fun MDVinylApp() {
                     },
                     onToggleRpm = { is45Rpm = !is45Rpm; feedback.playGrooveTick() },
                     onSelectFont = { selectedFontIdx = it; feedback.playGrooveTick() },
-                    onDismiss = { showAppearanceSheet = false }
+                    onDismiss = { showAppearanceSheet = false },
+                    selectedMlecTexture = selectedMlecTexture,
+                    useMlecTonearm = useMlecTonearm,
+                    onSelectMlecTexture = { selectedMlecTexture = it; feedback.playGrooveTick() },
+                    onToggleMlecTonearm = { useMlecTonearm = !useMlecTonearm; feedback.playGrooveTick() },
+                    onReplayCoach = { showGestureCoach = true; showAppearanceSheet = false }
                 )
             }
 
@@ -532,5 +554,11 @@ private fun MDVinylApp() {
                 )
             }
         }
+
+        // Authentic MD Vinyl Lottie Launch Splash (lottie.onboarding.logo.json)
+        MdVinylSplashOverlay(
+            visible = showSplash,
+            onFinished = { showSplash = false }
+        )
     }
 }

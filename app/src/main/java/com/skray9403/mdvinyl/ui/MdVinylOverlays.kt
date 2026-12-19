@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.skray9403.mdvinyl.data.MlecSurfaceTexture
 import com.skray9403.mdvinyl.data.VinylPreset
 import com.skray9403.mdvinyl.shader.DeviceMotion
 import com.skray9403.mdvinyl.shader.VinylDiscCanvas
@@ -238,7 +239,12 @@ fun AppearanceBottomSheet(
     onSelectPresetIndex: (Int) -> Unit,
     onToggleRpm: () -> Unit,
     onSelectFont: (Int) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    selectedMlecTexture: MlecSurfaceTexture = MlecSurfaceTexture.AUTO,
+    useMlecTonearm: Boolean = true,
+    onSelectMlecTexture: (MlecSurfaceTexture) -> Unit = {},
+    onToggleMlecTonearm: () -> Unit = {},
+    onReplayCoach: () -> Unit = {}
 ) {
     val activePreset = presets.getOrNull(activePresetIndex)
     val currentStyle = overrideStyle ?: activePreset?.style ?: "fluid"
@@ -343,6 +349,66 @@ fun AppearanceBottomSheet(
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text("Font ${selectedFontIndex + 1}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        // Row 2b: Authentic MLEC PNG Surface Textures + Tonearm Toggle + Lottie Coach Replay
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "MLEC TEXTURE",
+                color = Color.White.copy(alpha = 0.55f),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (useMlecTonearm) MdVinylTokens.AccentColor.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.08f))
+                        .border(1.dp, if (useMlecTonearm) MdVinylTokens.AccentColor else Color.White.copy(alpha = 0.12f), CircleShape)
+                        .clickable { onToggleMlecTonearm() }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (useMlecTonearm) "MLEC Arm" else "Vector Arm",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable { onReplayCoach() }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text("Coach", color = Color.White.copy(alpha = 0.85f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(MlecSurfaceTexture.entries) { _, tex ->
+                val sel = tex == selectedMlecTexture
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (sel) MdVinylTokens.AccentColor else Color.White.copy(alpha = 0.08f))
+                        .clickable { onSelectMlecTexture(tex) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = tex.label,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium
+                    )
                 }
             }
         }
